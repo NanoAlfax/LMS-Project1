@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LMS - Automated Test Suite</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --pass: #16a34a;
+      --fail: #dc2626;
+      --primary: #2563eb;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 2rem; }
+    .container { max-width: 850px; margin: 0 auto; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;
+    }
+    h1 { font-size: 1.5rem; }
+    .btn {
+      background: var(--primary); color: #fff; border: none;
+      padding: 0.6rem 1.2rem; border-radius: 6px; cursor: pointer; font-weight: 600;
+      text-decoration: none; font-size: 0.9rem;
+    }
+    .btn-outline { background: transparent; border: 1px solid var(--muted); }
+    .summary {
+      background: var(--card); border: 1px solid var(--border);
+      padding: 1rem 1.5rem; border-radius: 8px; margin-bottom: 1.5rem;
+      display: flex; gap: 2rem; font-weight: 600;
+    }
+    .test-item {
+      background: var(--card); border: 1px solid var(--border);
+      padding: 1rem 1.25rem; border-radius: 8px; margin-bottom: 0.75rem;
+      display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+    }
+    .test-title { font-weight: 600; margin-bottom: 0.25rem; }
+    .test-detail { color: var(--muted); font-size: 0.85rem; }
+    .badge {
+      padding: 0.3rem 0.75rem; border-radius: 999px; font-size: 0.8rem; font-weight: 700;
+      color: #fff; white-space: nowrap;
+    }
+    .badge-pass { background: var(--pass); }
+    .badge-fail { background: var(--fail); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>LMS Automated Test Suite</h1>
+        <p style="color: var(--muted); font-size: 0.9rem;">Verifies core SRS business rules without modifying live data</p>
+      </div>
+      <div style="display: flex; gap: 0.5rem;">
+        <button id="runTestsBtn" class="btn">Re-run Tests</button>
+        <a href="index.html" class="btn btn-outline">Back to App</a>
+      </div>
+    </header>
+
+    <div class="summary">
+      <span id="summaryTotal">Total: 0</span>
+      <span id="summaryPassed" style="color: #4ade80;">Passed: 0</span>
+      <span id="summaryFailed" style="color: #f87171;">Failed: 0</span>
+    </div>
+
+    <div id="resultsContainer"></div>
+  </div>
+
+  <script>
+    // نفس قواعد النظام (Business Rules)
+    const MAX_LOANS = 3;
+    const FINE_PER_DAY = 5;
+
+    function calculateDaysLate(dueDateStr, endDateStr) {
+      const due = new Date(dueDateStr);
+      const end = new Date(endDateStr);
+      const diffDays = Math.floor((end - due) / (1000 * 60 * 60 * 24));
+      return Math.max(0, diffDays);
+    }
+
+    function calculateFine(dueDateStr, returnDateStr) {
+      return calculateDaysLate(dueDateStr, returnDateStr) * FINE_PER_DAY;
+    }
+
+    function isDuplicateIsbn(books, isbn, ignoreId = null) {
+      return books.some(b => b.isbn.toLowerCase() === isbn.toLowerCase() && b.id !== ignoreId);
+    }
+
+    function canMemberBorrow(member, activeLoans) {
+      if (member.status === 'Suspended') return { ok: false, reason: 'Member account is Suspended' };
+      if (activeLoans.length >= MAX_LOANS) return { ok: false, reason: `Max loan limit (${MAX_LOANS}) reached` };
+      if (activeLoans.some(l => l.status === 'Overdue')) return { ok: false, reason: 'Member has overdue books' };
+      return { ok: true, reason: 'Allowed' };
+    }
+
+    // مجموعة الاختبارات (Test Cases)
+    const testCases = [
+      {
+        name: 'TC-01: Prevent Duplicate ISBN',
+        expected: 'Block adding a book with an existing ISBN',
+        run: () => {
+          const mockBooks = [{ id: 'BK-101', isbn: '978-0132350884' }];
+          const blocked = isDuplicateIsbn(mockBooks, '978-0132350884');
+          const allowedEditSelf = !isDuplicateIsbn(mockBooks, '978-0132350884', 'BK-101');
+          return {
+            pass: blocked && allowedEditSelf,
+            detail: `Duplicate blocked: ${blocked} | Editing same book allowed: ${allowedEditSelf}`
+          };
+        }
+      },
+      {
+        name: 'TC-02: Fine Calculation (On-Time Return)',
+        expected: '0 EGP when returned on or before due date',
+        run: () => {
+          const fine = calculateFine('2026-12-20', '2026-12-18');
+          return { pass: fine === 0, detail: `Calculated fine: ${fine} EGP (expected 0)` };
+        }
+      },
+      {
+        name: 'TC-03: Fine Calculation (4 Days Late)',
+        expected: '20 EGP (4 days × 5 EGP/day)',
+        run: () => {
+          const fine = calculateFine('2026-12-10', '2026-12-14');
+          return { pass: fine === 20, detail: `Calculated fine: ${fine} EGP (expected 20)` };
+        }
+      },
+      {
+        name: 'TC-04: Borrowing Limit (Max 3 Books)',
+        expected: 'Block borrowing when member already has 3 active loans',
+        run: () => {
+          const member = { id: 'MEM-101', status: 'Active' };
+          const activeLoans = [
+            { status: 'Active' }, { status: 'Active' }, { status: 'Active' }
+          ];
+          const res = canMemberBorrow(member, activeLoans);
+          return { pass: !res.ok, detail: `Result: ${res.reason}` };
+        }
+      },
+      {
+        name: 'TC-05: Suspended Member Block',
+        expected: 'Block borrowing for Suspended accounts',
+        run: () => {
+          const member = { id: 'MEM-103', status: 'Suspended' };
+          const res = canMemberBorrow(member, []);
+          return { pass: !res.ok, detail: `Result: ${res.reason}` };
+        }
+      },
+      {
+        name: 'TC-06: Overdue Book Block',
+        expected: 'Block borrowing if member has an overdue book',
+        run: () => {
+          const member = { id: 'MEM-102', status: 'Active' };
+          const res = canMemberBorrow(member, [{ status: 'Overdue' }]);
+          return { pass: !res.ok, detail: `Result: ${res.reason}` };
+        }
+      }
+    ];
+
+    function runAllTests() {
+      const container = document.getElementById('resultsContainer');
+      let passed = 0;
+      let failed = 0;
+
+      container.innerHTML = testCases.map(tc => {
+        const result = tc.run();
+        if (result.pass) passed++; else failed++;
+        return `
+          <div class="test-item">
+            <div>
+              <div class="test-title">${tc.name}</div>
+              <div class="test-detail">${tc.expected} — ${result.detail}</div>
+            </div>
+            <span class="badge ${result.pass ? 'badge-pass' : 'badge-fail'}">
+              ${result.pass ? 'PASS' : 'FAIL'}
+            </span>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('summaryTotal').textContent = `Total: ${testCases.length}`;
+      document.getElementById('summaryPassed').textContent = `Passed: ${passed}`;
+      document.getElementById('summaryFailed').textContent = `Failed: ${failed}`;
+    }
+
+    document.getElementById('runTestsBtn').addEventListener('click', runAllTests);
+    runAllTests();
+  </script>
+</body>
+</html>

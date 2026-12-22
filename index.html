@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library Management System (LMS)</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+</head>
+<body>
+
+  <div id="loginScreen" class="login-container">
+    <div class="login-card">
+      <h1>LMS Portal</h1>
+      <p>Library Management System</p>
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="username">Username</label>
+          <input type="text" id="username" required placeholder="Enter your username">
+        </div>
+        <div class="form-group">
+          <label for="roleSelect">Select Role</label>
+          <select id="roleSelect">
+            <option value="Librarian">Librarian</option>
+            <option value="Member">Library Member</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary full-width">Login</button>
+      </form>
+      <button id="loginDarkToggle" class="btn btn-outline full-width" style="margin-top: 0.75rem;">Dark Mode</button>
+    </div>
+  </div>
+
+  <div id="appScreen" class="hidden">
+    <header class="navbar">
+      <div class="brand">LMS - Library Management</div>
+      <div class="user-info">
+        <button id="darkModeBtn" class="btn btn-outline btn-sm">Dark Mode</button>
+        <span id="currentUserBadge" class="badge badge-info"></span>
+        <button id="resetDataBtn" class="btn btn-warning btn-sm admin-only">Reset Data</button>
+        <button id="logoutBtn" class="btn btn-danger btn-sm">Logout</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="catalogTab">Book Catalog</button>
+      <button class="tab-btn" data-tab="borrowingTab">Borrowing & Returns</button>
+      <button class="tab-btn" data-tab="reservationsTab">Reservations</button>
+      <button class="tab-btn admin-only" data-tab="membersTab">Members</button>
+      <button class="tab-btn admin-only" data-tab="reportsTab">Reports & Overdue</button>
+    </nav>
+
+    <main class="container">
+      <section id="catalogTab" class="tab-content active">
+        <div class="section-header">
+          <h2>Book Catalog</h2>
+          <input type="text" id="searchBookInput" placeholder="Search by Title, Author, ISBN, or Category...">
+        </div>
+
+        <form id="addBookForm" class="card form-inline admin-only">
+          <input type="hidden" id="editBookId">
+          <input type="text" id="bookIsbn" placeholder="ISBN (Unique)" required>
+          <button type="button" id="fetchIsbnBtn" class="btn btn-success">Fetch by ISBN</button>
+          <input type="text" id="bookTitle" placeholder="Title" required>
+          <input type="text" id="bookAuthor" placeholder="Author" required>
+          <input type="text" id="bookCategory" placeholder="Category" required>
+          <input type="number" id="bookCopies" placeholder="Total Copies" min="1" required>
+          <button type="submit" id="saveBookBtn" class="btn btn-primary">Add Book</button>
+          <button type="button" id="cancelEditBtn" class="btn btn-outline hidden">Cancel</button>
+        </form>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Title</th>
+                <th>Author</th>
+                <th>ISBN</th>
+                <th>Barcode</th>
+                <th>Category</th>
+                <th>Availability</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="catalogTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="borrowingTab" class="tab-content">
+        <h2>Borrowing & Returns</h2>
+        <form id="issueLoanForm" class="card form-inline admin-only">
+          <select id="loanMemberSelect" required></select>
+          <select id="loanBookSelect" required></select>
+          <input type="number" id="loanDaysInput" value="14" min="1" title="Loan Duration (Days)" required>
+          <button type="submit" class="btn btn-primary">Issue Loan</button>
+        </form>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Loan ID</th>
+                <th>Member</th>
+                <th>Book Title</th>
+                <th>Issue Date</th>
+                <th>Due Date</th>
+                <th>Return Date</th>
+                <th>Fine (EGP)</th>
+                <th>Status</th>
+                <th class="admin-only">Action</th>
+              </tr>
+            </thead>
+            <tbody id="loansTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="reservationsTab" class="tab-content">
+        <h2>Book Reservations</h2>
+        <form id="reserveBookForm" class="card form-inline">
+          <select id="reserveMemberSelect" required></select>
+          <select id="reserveBookSelect" required></select>
+          <button type="submit" class="btn btn-primary">Place Reservation</button>
+        </form>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Res ID</th>
+                <th>Member</th>
+                <th>Book Title</th>
+                <th>Date</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="reservationsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="membersTab" class="tab-content admin-only">
+        <h2>Member Management</h2>
+        <form id="addMemberForm" class="card form-inline">
+          <input type="text" id="memberName" placeholder="Full Name" required>
+          <input type="email" id="memberEmail" placeholder="Email Address" required>
+          <button type="submit" class="btn btn-primary">Register Member</button>
+        </form>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Member ID</th>
+                <th>Full Name</th>
+                <th>Email</th>
+                <th>Active Loans</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="membersTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="reportsTab" class="tab-content admin-only">
+        <div class="section-header">
+          <h2>Overdue Tracking & Reports</h2>
+          <button id="exportCsvBtn" class="btn btn-success">Export CSV Report</button>
+        </div>
+
+        <section class="kpi-grid">
+          <div class="kpi-card">
+            <h3>Total Copies</h3>
+            <p id="kpiTotalCopies">0</p>
+          </div>
+          <div class="kpi-card">
+            <h3>Available Copies</h3>
+            <p id="kpiAvailableCopies">0</p>
+          </div>
+          <div class="kpi-card">
+            <h3>Active Loans</h3>
+            <p id="kpiActiveLoans">0</p>
+          </div>
+          <div class="kpi-card">
+            <h3>Overdue Books</h3>
+            <p id="kpiOverdueBooks" class="text-danger">0</p>
+          </div>
+        </section>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Loan ID</th>
+                <th>Member</th>
+                <th>Book</th>
+                <th>Due Date</th>
+                <th>Days Late</th>
+                <th>Fine (5 EGP/day)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="reportsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Barcode Preview Modal -->
+  <div id="barcodeModal" class="modal hidden">
+    <div class="modal-content">
+      <h3 id="modalBookTitle">Book Barcode</h3>
+      <p id="modalBookIsbn" style="color: var(--muted); margin: 0.25rem 0 1rem;"></p>
+      <div class="barcode-box">
+        <svg id="modalBarcodeSvg"></svg>
+      </div>
+      <div class="modal-actions">
+        <button id="printBarcodeBtn" class="btn btn-success">Print</button>
+        <button id="closeModalBtn" class="btn btn-outline">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="script.js"></script>
+</body>
+</html>

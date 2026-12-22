@@ -1,0 +1,778 @@
+const STORAGE_KEY = 'lms_database_v3';
+const SESSION_KEY = 'lms_session_v3';
+const THEME_KEY = 'lms_theme_v3';
+const TAB_KEY = 'lms_active_tab_v3';
+const MAX_LOANS = 3;
+const FINE_PER_DAY = 5;
+
+const defaultData = {
+  books: [
+    { id: 'BK-101', title: 'Clean Code', author: 'Robert C. Martin', isbn: '978-0132350884', category: 'Software Engineering', totalCopies: 3, availableCopies: 2 },
+    { id: 'BK-102', title: 'Introduction to Algorithms', author: 'Thomas H. Cormen', isbn: '978-0262033848', category: 'Computer Science', totalCopies: 2, availableCopies: 0 },
+    { id: 'BK-103', title: 'Design Patterns', author: 'Erich Gamma', isbn: '978-0201633610', category: 'Software Engineering', totalCopies: 4, availableCopies: 4 }
+  ],
+  members: [
+    { id: 'MEM-101', name: 'Mohamed Ahmed', email: 'm.ahmed@uni.edu', status: 'Active' },
+    { id: 'MEM-102', name: 'Mohamed Khaled', email: 'm.khaled@uni.edu', status: 'Active' },
+    { id: 'MEM-103', name: 'Ziad Ashraf', email: 'z.ashraf@uni.edu', status: 'Suspended' }
+  ],
+  loans: [
+    { id: 'LN-101', memberId: 'MEM-101', bookId: 'BK-101', issueDate: '2026-12-01', dueDate: '2026-12-15', returnDate: null, fine: 0, status: 'Active' },
+    { id: 'LN-102', memberId: 'MEM-102', bookId: 'BK-102', issueDate: '2026-12-05', dueDate: '2026-12-19', returnDate: null, fine: 0, status: 'Active' }
+  ],
+  reservations: [
+    { id: 'RES-101', memberId: 'MEM-101', bookId: 'BK-102', date: '2026-12-10', status: 'Pending' }
+  ]
+};
+
+let db = loadDB();
+let currentUser = loadSession();
+
+// ================= التخزين المحلي والجلسة والثيم =================
+function loadDB() {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  return raw ? JSON.parse(raw) : structuredClone(defaultData);
+}
+
+function saveDB() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+}
+
+function loadSession() {
+  const raw = localStorage.getItem(SESSION_KEY);
+  return raw ? JSON.parse(raw) : null;
+}
+
+function saveSession(user) {
+  if (user) {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(user));
+  } else {
+    localStorage.removeItem(SESSION_KEY);
+  }
+}
+
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  document.body.classList.toggle('dark-mode', isDark);
+  const label = isDark ? 'Light Mode' : 'Dark Mode';
+  document.getElementById('darkModeBtn').textContent = label;
+  document.getElementById('loginDarkToggle').textContent = label;
+  localStorage.setItem(THEME_KEY, theme);
+}
+
+function toggleTheme() {
+  const next = document.body.classList.contains('dark-mode') ? 'light' : 'dark';
+  applyTheme(next);
+}
+
+function showToast(message, type = 'success') {
+  const container = document.getElementById('toastContainer');
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), 3500);
+}
+
+function getTodayStr() {
+  return new Date().toISOString().split('T')[0];
+}
+
+function calculateDaysLate(dueDateStr, endDateStr = getTodayStr()) {
+  const due = new Date(dueDateStr);
+  const end = new Date(endDateStr);
+  const diffTime = end - due;
+  const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+  return Math.max(0, diffDays);
+}
+
+function cleanBarcodeValue(isbn, fallbackId) {
+  const cleaned = (isbn || '').replace(/[^0-9A-Za-z]/g, '');
+  return cleaned || fallbackId;
+}
+
+// ================= إدارة الصلاحيات والتبويبات =================
+function applyRoleUI() {
+  const isAdmin = currentUser.role === 'Librarian';
+  document.getElementById('currentUserBadge').textContent = `${currentUser.username} (${currentUser.role})`;
+  document.querySelectorAll('.admin-only').forEach(el => {
+    el.classList.toggle('hidden', !isAdmin);
+  });
+
+  const savedTab = localStorage.getItem(TAB_KEY) || 'catalogTab';
+  const adminTabs = ['membersTab', 'reportsTab'];
+  if (!isAdmin && adminTabs.includes(savedTab)) {
+    switchTab('catalogTab');
+  } else {
+    switchTab(savedTab);
+  }
+}
+
+function switchTab(tabId) {
+  localStorage.setItem(TAB_KEY, tabId);
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tabId);
+  });
+  document.querySelectorAll('.tab-content').forEach(sec => {
+    sec.classList.toggle('active', sec.id === tabId);
+  });
+}
+
+// ================= العرض وتحديث الجداول =================
+function renderAll() {
+  updateOverdueStatuses();
+  renderKPIs();
+  renderCatalog(document.getElementById('searchBookInput').value);
+  renderLoans();
+  renderReservations();
+  renderMembers();
+  renderReports();
+  populateSelects();
+}
+
+function updateOverdueStatuses() {
+  db.loans.forEach(loan => {
+    if (!loan.returnDate) {
+      const daysLate = calculateDaysLate(loan.dueDate);
+      if (daysLate > 0) {
+        loan.status = 'Overdue';
+        loan.fine = daysLate * FINE_PER_DAY;
+      } else {
+        loan.status = 'Active';
+        loan.fine = 0;
+      }
+    }
+  });
+}
+
+function renderKPIs() {
+  const totalCopies = db.books.reduce((sum, b) => sum + b.totalCopies, 0);
+  const availableCopies = db.books.reduce((sum, b) => sum + b.availableCopies, 0);
+  const activeLoans = db.loans.filter(l => !l.returnDate).length;
+  const overdueBooks = db.loans.filter(l => !l.returnDate && l.status === 'Overdue').length;
+
+  document.getElementById('kpiTotalCopies').textContent = totalCopies;
+  document.getElementById('kpiAvailableCopies').textContent = availableCopies;
+  document.getElementById('kpiActiveLoans').textContent = activeLoans;
+  document.getElementById('kpiOverdueBooks').textContent = overdueBooks;
+}
+
+function renderCatalog(query = '') {
+  const tbody = document.getElementById('catalogTableBody');
+  const q = query.trim().toLowerCase();
+  const filtered = db.books.filter(b =>
+    b.title.toLowerCase().includes(q) ||
+    b.author.toLowerCase().includes(q) ||
+    b.isbn.toLowerCase().includes(q) ||
+    b.category.toLowerCase().includes(q)
+  );
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No matching books found.</td></tr>`;
+    return;
+  }
+
+  const isAdmin = currentUser && currentUser.role === 'Librarian';
+  tbody.innerHTML = filtered.map(book => {
+    const statusBadge = book.availableCopies > 0
+      ? '<span class="badge badge-success">Available</span>'
+      : '<span class="badge badge-danger">Out of Stock</span>';
+    const actionBtns = isAdmin
+      ? `<button class="btn btn-warning btn-sm" onclick="startEditBook('${book.id}')">Edit</button>
+         <button class="btn btn-danger btn-sm" onclick="deleteBook('${book.id}')">Delete</button>`
+      : '-';
+
+    return `
+      <tr>
+        <td>${book.id}</td>
+        <td>${book.title}</td>
+        <td>${book.author}</td>
+        <td>${book.isbn}</td>
+        <td>
+          <div class="barcode-thumb" title="Click to enlarge & print" onclick="openBarcodeModal('${book.id}')">
+            <svg id="barcode-${book.id}"></svg>
+          </div>
+        </td>
+        <td>${book.category}</td>
+        <td>${book.availableCopies} / ${book.totalCopies}</td>
+        <td>${statusBadge}</td>
+        <td>${actionBtns}</td>
+      </tr>
+    `;
+  }).join('');
+
+  // Render inline barcodes with JsBarcode
+  if (typeof JsBarcode === 'function') {
+    filtered.forEach(book => {
+      const codeVal = cleanBarcodeValue(book.isbn, book.id);
+      const svgEl = document.getElementById(`barcode-${book.id}`);
+      if (svgEl) {
+        try {
+          JsBarcode(svgEl, codeVal, {
+            format: 'CODE128',
+            lineColor: '#000000',
+            background: '#ffffff',
+            width: 1.2,
+            height: 28,
+            displayValue: false,
+            margin: 2
+          });
+        } catch (err) {
+          console.warn('Barcode error for', book.id, err);
+        }
+      }
+    });
+  }
+}
+
+function openBarcodeModal(bookId) {
+  const book = db.books.find(b => b.id === bookId);
+  if (!book) return;
+  const codeVal = cleanBarcodeValue(book.isbn, book.id);
+
+  document.getElementById('modalBookTitle').textContent = book.title;
+  document.getElementById('modalBookIsbn').textContent = `ISBN: ${book.isbn} | ID: ${book.id}`;
+  document.getElementById('barcodeModal').classList.remove('hidden');
+
+  if (typeof JsBarcode === 'function') {
+    JsBarcode('#modalBarcodeSvg', codeVal, {
+      format: 'CODE128',
+      lineColor: '#000000',
+      background: '#ffffff',
+      width: 2,
+      height: 70,
+      displayValue: true,
+      fontSize: 16,
+      margin: 8
+    });
+  }
+}
+
+function closeBarcodeModal() {
+  document.getElementById('barcodeModal').classList.add('hidden');
+}
+
+function startEditBook(bookId) {
+  const book = db.books.find(b => b.id === bookId);
+  if (!book) return;
+  document.getElementById('editBookId').value = book.id;
+  document.getElementById('bookIsbn').value = book.isbn;
+  document.getElementById('bookTitle').value = book.title;
+  document.getElementById('bookAuthor').value = book.author;
+  document.getElementById('bookCategory').value = book.category;
+  document.getElementById('bookCopies').value = book.totalCopies;
+  document.getElementById('saveBookBtn').textContent = 'Update Book';
+  document.getElementById('cancelEditBtn').classList.remove('hidden');
+  document.getElementById('bookTitle').focus();
+}
+
+function resetBookForm() {
+  document.getElementById('addBookForm').reset();
+  document.getElementById('editBookId').value = '';
+  document.getElementById('saveBookBtn').textContent = 'Add Book';
+  document.getElementById('cancelEditBtn').classList.add('hidden');
+}
+
+function deleteBook(bookId) {
+  if (currentUser.role !== 'Librarian') return showToast('Unauthorized action', 'error');
+  const hasActiveLoan = db.loans.some(l => l.bookId === bookId && !l.returnDate);
+  if (hasActiveLoan) {
+    return showToast('Blocked: Cannot delete a book with active loans.', 'error');
+  }
+  if (!confirm('Are you sure you want to delete this book?')) return;
+
+  db.books = db.books.filter(b => b.id !== bookId);
+  saveDB();
+  renderAll();
+  showToast('Book deleted successfully.');
+}
+
+function renderMembers() {
+  const tbody = document.getElementById('membersTableBody');
+  if (db.members.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No members registered yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = db.members.map(m => {
+    const activeCount = db.loans.filter(l => l.memberId === m.id && !l.returnDate).length;
+    const badgeClass = m.status === 'Active' ? 'badge-success' : 'badge-danger';
+    return `
+      <tr>
+        <td>${m.id}</td>
+        <td>${m.name}</td>
+        <td>${m.email}</td>
+        <td>${activeCount} / ${MAX_LOANS}</td>
+        <td><span class="badge ${badgeClass}">${m.status}</span></td>
+        <td>
+          <button class="btn btn-warning btn-sm" onclick="toggleMemberStatus('${m.id}')">
+            Toggle Status
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function toggleMemberStatus(memberId) {
+  const member = db.members.find(m => m.id === memberId);
+  if (!member) return;
+  member.status = member.status === 'Active' ? 'Suspended' : 'Active';
+  saveDB();
+  renderAll();
+  showToast(`Member status updated to ${member.status}.`);
+}
+
+function renderLoans() {
+  const tbody = document.getElementById('loansTableBody');
+  const isAdmin = currentUser && currentUser.role === 'Librarian';
+  if (db.loans.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${isAdmin ? 9 : 8}" class="empty-state">No loans recorded yet.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = db.loans.map(l => {
+    const member = db.members.find(m => m.id === l.memberId);
+    const book = db.books.find(b => b.id === l.bookId);
+    let badgeClass = 'badge-warning';
+    if (l.status === 'Returned') badgeClass = 'badge-success';
+    if (l.status === 'Overdue') badgeClass = 'badge-danger';
+
+    const actionCell = isAdmin
+      ? `<td>${!l.returnDate ? `<button class="btn btn-success btn-sm" onclick="returnLoan('${l.id}')">Return</button>` : 'Done'}</td>`
+      : '';
+
+    return `
+      <tr>
+        <td>${l.id}</td>
+        <td>${member ? member.name : l.memberId}</td>
+        <td>${book ? book.title : l.bookId}</td>
+        <td>${l.issueDate}</td>
+        <td>${l.dueDate}</td>
+        <td>${l.returnDate || '-'}</td>
+        <td>${l.fine} EGP</td>
+        <td><span class="badge ${badgeClass}">${l.status}</span></td>
+        ${actionCell}
+      </tr>
+    `;
+  }).join('');
+}
+
+function issueLoanLogic(memberId, bookId, days = 14) {
+  const member = db.members.find(m => m.id === memberId);
+  const book = db.books.find(b => b.id === bookId);
+  if (!member || !book) {
+    showToast('Invalid member or book selected.', 'error');
+    return false;
+  }
+  if (member.status === 'Suspended') {
+    showToast('Blocked: Member account is Suspended.', 'error');
+    return false;
+  }
+  const activeLoans = db.loans.filter(l => l.memberId === memberId && !l.returnDate);
+  if (activeLoans.length >= MAX_LOANS) {
+    showToast(`Blocked: Member reached max limit (${MAX_LOANS} books).`, 'error');
+    return false;
+  }
+  if (activeLoans.some(l => l.status === 'Overdue')) {
+    showToast('Blocked: Member has unreturned overdue books.', 'error');
+    return false;
+  }
+  if (book.availableCopies < 1) {
+    showToast('Blocked: No available copies left.', 'error');
+    return false;
+  }
+
+  const issueDate = new Date();
+  const dueDate = new Date(issueDate);
+  dueDate.setDate(dueDate.getDate() + days);
+
+  db.loans.push({
+    id: `LN-${101 + db.loans.length}`,
+    memberId,
+    bookId,
+    issueDate: issueDate.toISOString().split('T')[0],
+    dueDate: dueDate.toISOString().split('T')[0],
+    returnDate: null,
+    fine: 0,
+    status: 'Active'
+  });
+
+  book.availableCopies -= 1;
+  return true;
+}
+
+function returnLoan(loanId) {
+  const loan = db.loans.find(l => l.id === loanId);
+  if (!loan || loan.returnDate) return;
+
+  const returnDate = getTodayStr();
+  const daysLate = calculateDaysLate(loan.dueDate, returnDate);
+  loan.returnDate = returnDate;
+  loan.fine = daysLate * FINE_PER_DAY;
+  loan.status = 'Returned';
+
+  const book = db.books.find(b => b.id === loan.bookId);
+  if (book && book.availableCopies < book.totalCopies) {
+    book.availableCopies += 1;
+  }
+
+  const nextRes = db.reservations.find(r => r.bookId === loan.bookId && r.status === 'Pending');
+  if (nextRes) {
+    nextRes.status = 'Ready for Pickup';
+    showToast(`FIFO Notice: Reservation ${nextRes.id} is now Ready for Pickup!`, 'success');
+  }
+
+  saveDB();
+  renderAll();
+  showToast(`Book returned. Fine: ${loan.fine} EGP.`);
+}
+
+function renderReservations() {
+  const tbody = document.getElementById('reservationsTableBody');
+  if (db.reservations.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No reservations found.</td></tr>`;
+    return;
+  }
+
+  const isAdmin = currentUser && currentUser.role === 'Librarian';
+
+  tbody.innerHTML = db.reservations.map(r => {
+    const member = db.members.find(m => m.id === r.memberId);
+    const book = db.books.find(b => b.id === r.bookId);
+    let badgeClass = 'badge-warning';
+    if (r.status === 'Approved') badgeClass = 'badge-success';
+    if (r.status === 'Fulfilled') badgeClass = 'badge-info';
+    if (r.status === 'Ready for Pickup') badgeClass = 'badge-info';
+    if (r.status === 'Cancelled' || r.status === 'Rejected') badgeClass = 'badge-danger';
+
+    let actions = '-';
+    if (r.status === 'Pending' || r.status === 'Ready for Pickup') {
+      const approveBtn = isAdmin
+        ? `<button class="btn btn-success btn-sm" onclick="approveReservation('${r.id}')">Approve</button> `
+        : '';
+      const cancelBtn = `<button class="btn btn-danger btn-sm" onclick="cancelReservation('${r.id}')">Cancel</button>`;
+      actions = approveBtn + cancelBtn;
+    } else if (r.status === 'Approved' && isAdmin) {
+      actions = `<button class="btn btn-primary btn-sm" onclick="convertReservationToLoan('${r.id}')">Issue Loan</button>`;
+    }
+
+    return `
+      <tr>
+        <td>${r.id}</td>
+        <td>${member ? member.name : r.memberId}</td>
+        <td>${book ? book.title : r.bookId}</td>
+        <td>${r.date}</td>
+        <td><span class="badge ${badgeClass}">${r.status}</span></td>
+        <td>${actions}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function approveReservation(resId) {
+  if (currentUser.role !== 'Librarian') return showToast('Only Librarian can approve.', 'error');
+  const res = db.reservations.find(r => r.id === resId);
+  if (!res) return;
+  res.status = 'Approved';
+  saveDB();
+  renderAll();
+  showToast(`Reservation ${res.id} approved.`);
+}
+
+function convertReservationToLoan(resId) {
+  if (currentUser.role !== 'Librarian') return;
+  const res = db.reservations.find(r => r.id === resId);
+  if (!res) return;
+
+  if (issueLoanLogic(res.memberId, res.bookId, 14)) {
+    res.status = 'Fulfilled';
+    saveDB();
+    renderAll();
+    showToast(`Reservation ${res.id} converted to an active loan!`);
+  }
+}
+
+function cancelReservation(resId) {
+  if (!confirm('Cancel this reservation?')) return;
+  const res = db.reservations.find(r => r.id === resId);
+  if (!res) return;
+  res.status = 'Cancelled';
+  saveDB();
+  renderAll();
+  showToast('Reservation cancelled.');
+}
+
+function renderReports() {
+  const tbody = document.getElementById('reportsTableBody');
+  if (db.loans.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No overdue or loan records to report.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = db.loans.map(l => {
+    const member = db.members.find(m => m.id === l.memberId);
+    const book = db.books.find(b => b.id === l.bookId);
+    const daysLate = calculateDaysLate(l.dueDate, l.returnDate || getTodayStr());
+    const badgeClass = l.status === 'Overdue' ? 'badge-danger' : (l.status === 'Returned' ? 'badge-success' : 'badge-warning');
+    return `
+      <tr>
+        <td>${l.id}</td>
+        <td>${member ? member.name : l.memberId}</td>
+        <td>${book ? book.title : l.bookId}</td>
+        <td>${l.dueDate}</td>
+        <td>${daysLate}</td>
+        <td>${l.fine} EGP</td>
+        <td><span class="badge ${badgeClass}">${l.status}</span></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function populateSelects() {
+  const memberOptions = db.members.map(m => `<option value="${m.id}">${m.id} - ${m.name} (${m.status})</option>`).join('');
+  const bookOptions = db.books.map(b => `<option value="${b.id}">${b.title} (Avail: ${b.availableCopies})</option>`).join('');
+
+  document.getElementById('loanMemberSelect').innerHTML = memberOptions;
+  document.getElementById('loanBookSelect').innerHTML = bookOptions;
+  document.getElementById('reserveBookSelect').innerHTML = bookOptions;
+
+  const reserveMemberSelect = document.getElementById('reserveMemberSelect');
+  reserveMemberSelect.innerHTML = memberOptions;
+
+  if (currentUser && currentUser.role === 'Member') {
+    const match = db.members.find(m => m.name.toLowerCase() === currentUser.username.toLowerCase());
+    if (match) {
+      reserveMemberSelect.value = match.id;
+    } else {
+      reserveMemberSelect.innerHTML = `<option value="GUEST">${currentUser.username} (Member)</option>`;
+    }
+    reserveMemberSelect.disabled = true;
+  } else {
+    reserveMemberSelect.disabled = false;
+  }
+}
+
+// ================= ربط الأحداث (Event Listeners) =================
+document.getElementById('darkModeBtn').addEventListener('click', toggleTheme);
+document.getElementById('loginDarkToggle').addEventListener('click', toggleTheme);
+document.getElementById('cancelEditBtn').addEventListener('click', resetBookForm);
+document.getElementById('closeModalBtn').addEventListener('click', closeBarcodeModal);
+document.getElementById('printBarcodeBtn').addEventListener('click', () => window.print());
+document.getElementById('barcodeModal').addEventListener('click', e => {
+  if (e.target.id === 'barcodeModal') closeBarcodeModal();
+});
+
+document.getElementById('loginForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const username = document.getElementById('username').value.trim();
+  const role = document.getElementById('roleSelect').value;
+  if (!username) return;
+  currentUser = { username, role };
+  saveSession(currentUser);
+  document.getElementById('loginScreen').classList.add('hidden');
+  document.getElementById('appScreen').classList.remove('hidden');
+  applyRoleUI();
+  renderAll();
+  showToast(`Welcome, ${username}!`);
+});
+
+document.getElementById('logoutBtn').addEventListener('click', () => {
+  currentUser = null;
+  saveSession(null);
+  localStorage.removeItem(TAB_KEY);
+  document.getElementById('appScreen').classList.add('hidden');
+  document.getElementById('loginScreen').classList.remove('hidden');
+  showToast('Logged out successfully.');
+});
+
+document.getElementById('resetDataBtn').addEventListener('click', () => {
+  if (!confirm('Reset all library data to default demo records?')) return;
+  db = structuredClone(defaultData);
+  saveDB();
+  renderAll();
+  showToast('Demo data has been reset.');
+});
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+document.getElementById('searchBookInput').addEventListener('input', e => {
+  renderCatalog(e.target.value);
+});
+
+// ================= جلب بيانات الكتاب تلقائياً من Open Library API =================
+document.getElementById('fetchIsbnBtn').addEventListener('click', async () => {
+  const isbnInput = document.getElementById('bookIsbn');
+  const rawIsbn = isbnInput.value.trim().replace(/[^0-9Xx]/g, '');
+
+  if (!rawIsbn) {
+    return showToast('Please enter a valid ISBN first.', 'error');
+  }
+
+  const btn = document.getElementById('fetchIsbnBtn');
+  const originalText = btn.textContent;
+  btn.textContent = 'Fetching...';
+  btn.disabled = true;
+
+  try {
+    const response = await fetch(
+      `https://openlibrary.org/api/books?bibkeys=ISBN:${rawIsbn}&format=json&jscmd=data`
+    );
+    if (!response.ok) throw new Error('Network error');
+
+    const data = await response.json();
+    const bookData = data[`ISBN:${rawIsbn}`];
+
+    if (!bookData) {
+      return showToast('Book not found for this ISBN.', 'error');
+    }
+
+    document.getElementById('bookTitle').value = bookData.title || '';
+
+    const authors = (bookData.authors || []).map(a => a.name).join(', ');
+    document.getElementById('bookAuthor').value = authors || 'Unknown Author';
+
+    const category =
+      bookData.subjects && bookData.subjects.length > 0
+        ? bookData.subjects[0].name
+        : 'General';
+    document.getElementById('bookCategory').value = category;
+
+    if (!document.getElementById('bookCopies').value) {
+      document.getElementById('bookCopies').value = 1;
+    }
+
+    showToast('Book details fetched successfully from Open Library!');
+  } catch (err) {
+    showToast('Failed to fetch book data. Check your internet connection.', 'error');
+  } finally {
+    btn.textContent = originalText;
+    btn.disabled = false;
+  }
+});
+
+document.getElementById('addBookForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const editId = document.getElementById('editBookId').value;
+  const title = document.getElementById('bookTitle').value.trim();
+  const author = document.getElementById('bookAuthor').value.trim();
+  const isbn = document.getElementById('bookIsbn').value.trim();
+  const category = document.getElementById('bookCategory').value.trim();
+  const totalCopies = parseInt(document.getElementById('bookCopies').value, 10);
+
+  if (totalCopies < 1) return showToast('Copies must be at least 1.', 'error');
+
+  const duplicateIsbn = db.books.some(b => b.isbn.toLowerCase() === isbn.toLowerCase() && b.id !== editId);
+  if (duplicateIsbn) {
+    return showToast('Blocked: A book with this ISBN already exists.', 'error');
+  }
+
+  if (editId) {
+    const book = db.books.find(b => b.id === editId);
+    if (book) {
+      const borrowedCount = book.totalCopies - book.availableCopies;
+      if (totalCopies < borrowedCount) {
+        return showToast(`Blocked: Total copies cannot be less than borrowed copies (${borrowedCount}).`, 'error');
+      }
+      book.title = title;
+      book.author = author;
+      book.isbn = isbn;
+      book.category = category;
+      book.totalCopies = totalCopies;
+      book.availableCopies = totalCopies - borrowedCount;
+      showToast('Book updated successfully.');
+    }
+  } else {
+    const newBook = {
+      id: `BK-${Date.now().toString().slice(-3)}`,
+      title, author, isbn, category,
+      totalCopies,
+      availableCopies: totalCopies
+    };
+    db.books.push(newBook);
+    showToast('Book added to catalog.');
+  }
+
+  saveDB();
+  resetBookForm();
+  renderAll();
+});
+
+document.getElementById('addMemberForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = document.getElementById('memberName').value.trim();
+  const email = document.getElementById('memberEmail').value.trim();
+  const newMember = {
+    id: `MEM-${101 + db.members.length}`,
+    name, email, status: 'Active'
+  };
+  db.members.push(newMember);
+  saveDB();
+  e.target.reset();
+  renderAll();
+  showToast(`Registered ${newMember.id}.`);
+});
+
+document.getElementById('issueLoanForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const memberId = document.getElementById('loanMemberSelect').value;
+  const bookId = document.getElementById('loanBookSelect').value;
+  const days = parseInt(document.getElementById('loanDaysInput').value, 10) || 14;
+
+  if (issueLoanLogic(memberId, bookId, days)) {
+    saveDB();
+    renderAll();
+    showToast('Loan issued successfully.');
+  }
+});
+
+document.getElementById('reserveBookForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const memberId = document.getElementById('reserveMemberSelect').value;
+  const bookId = document.getElementById('reserveBookSelect').value;
+
+  const duplicate = db.reservations.some(r => r.memberId === memberId && r.bookId === bookId && r.status === 'Pending');
+  if (duplicate) {
+    return showToast('Already reserved: Pending reservation exists for this book.', 'error');
+  }
+
+  db.reservations.push({
+    id: `RES-${101 + db.reservations.length}`,
+    memberId,
+    bookId,
+    date: getTodayStr(),
+    status: 'Pending'
+  });
+  saveDB();
+  renderAll();
+  showToast('Reservation submitted! Waiting for Librarian approval.');
+});
+
+document.getElementById('exportCsvBtn').addEventListener('click', () => {
+  const headers = ['Loan ID,Member ID,Book ID,Issue Date,Due Date,Return Date,Fine (EGP),Status'];
+  const rows = db.loans.map(l =>
+    `${l.id},${l.memberId},${l.bookId},${l.issueDate},${l.dueDate},${l.returnDate || ''},${l.fine},${l.status}`
+  );
+  const csvContent = headers.concat(rows).join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Library_Report.csv';
+  link.click();
+  URL.revokeObjectURL(url);
+  showToast('CSV Report exported.');
+});
+
+// ================= التشغيل التلقائي عند تحميل الصفحة =================
+(function init() {
+  applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+  if (currentUser) {
+    document.getElementById('loginScreen').classList.add('hidden');
+    document.getElementById('appScreen').classList.remove('hidden');
+    applyRoleUI();
+    renderAll();
+  }
+})();
