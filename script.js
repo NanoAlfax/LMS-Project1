@@ -1,10 +1,12 @@
-const STORAGE_KEY = 'lms_database_v3';
-const SESSION_KEY = 'lms_session_v3';
-const THEME_KEY = 'lms_theme_v3';
-const TAB_KEY = 'lms_active_tab_v3';
-const MAX_LOANS = 3;
-const FINE_PER_DAY = 5;
+// ================= مفاتيح التخزين المحلي وقواعد النظام الثابتة =================
+const STORAGE_KEY = 'lms_database_v3';   // مفتاح حفظ بيانات الكتب والأعضاء والاستعارات والحجوزات
+const SESSION_KEY = 'lms_session_v3';    // مفتاح حفظ جلسة تسجيل الدخول الحالية
+const THEME_KEY = 'lms_theme_v3';        // مفتاح حفظ وضع الألوان (dark / light)
+const TAB_KEY = 'lms_active_tab_v3';     // مفتاح حفظ آخر تبويب مفتوح عند عمل Refresh
+const MAX_LOANS = 3;                     // الحد الأقصى للاستعارات النشطة للعضو الواحد
+const FINE_PER_DAY = 5;                  // قيمة الغرامة اليومية (5 جنيه / يوم تأخير)
 
+// البيانات الافتراضية التي يبدأ بها النظام لأول مرة أو عند الضغط على Reset Data
 const defaultData = {
   books: [
     { id: 'BK-101', title: 'Clean Code', author: 'Robert C. Martin', isbn: '978-0132350884', category: 'Software Engineering', totalCopies: 3, availableCopies: 2 },
@@ -25,10 +27,11 @@ const defaultData = {
   ]
 };
 
+// تحميل قاعدة البيانات والجلسة فور تشغيل الملف
 let db = loadDB();
 let currentUser = loadSession();
 
-// ================= التخزين المحلي والجلسة والثيم =================
+// ================= دوال التخزين المحلي والجلسة والثيم والإشعارات =================
 function loadDB() {
   const raw = localStorage.getItem(STORAGE_KEY);
   return raw ? JSON.parse(raw) : structuredClone(defaultData);
@@ -51,6 +54,7 @@ function saveSession(user) {
   }
 }
 
+// تطبيق الثيم (فاتح أو داكن) وتحديث نص الزر في شاشة الدخول والـ Navbar
 function applyTheme(theme) {
   const isDark = theme === 'dark';
   document.body.classList.toggle('dark-mode', isDark);
@@ -65,6 +69,7 @@ function toggleTheme() {
   applyTheme(next);
 }
 
+// إظهار إشعار Toast مؤقت أسفل يمين الشاشة يختفي بعد 3.5 ثانية
 function showToast(message, type = 'success') {
   const container = document.getElementById('toastContainer');
   const toast = document.createElement('div');
@@ -74,10 +79,12 @@ function showToast(message, type = 'success') {
   setTimeout(() => toast.remove(), 3500);
 }
 
+// إرجاع تاريخ اليوم بصيغة YYYY-MM-DD
 function getTodayStr() {
   return new Date().toISOString().split('T')[0];
 }
 
+// حساب أيام التأخير بين تاريخ الاستحقاق وتاريخ الإرجاع (أو تاريخ اليوم)
 function calculateDaysLate(dueDateStr, endDateStr = getTodayStr()) {
   const due = new Date(dueDateStr);
   const end = new Date(endDateStr);
@@ -86,12 +93,14 @@ function calculateDaysLate(dueDateStr, endDateStr = getTodayStr()) {
   return Math.max(0, diffDays);
 }
 
+// تنظيف الـ ISBN من الشرطات والمسافات قبل رسم الباركود
 function cleanBarcodeValue(isbn, fallbackId) {
   const cleaned = (isbn || '').replace(/[^0-9A-Za-z]/g, '');
   return cleaned || fallbackId;
 }
 
-// ================= إدارة الصلاحيات والتبويبات =================
+// ================= إدارة الصلاحيات (RBAC) والتبديل بين التبويبات =================
+// تُخفي كل عنصر يحمل كلاس admin-only إذا كان المستخدم Member
 function applyRoleUI() {
   const isAdmin = currentUser.role === 'Librarian';
   document.getElementById('currentUserBadge').textContent = `${currentUser.username} (${currentUser.role})`;
@@ -99,6 +108,7 @@ function applyRoleUI() {
     el.classList.toggle('hidden', !isAdmin);
   });
 
+  // استعادة آخر تبويب مفتوح مع منع العضو من فتح تبويبات المدير
   const savedTab = localStorage.getItem(TAB_KEY) || 'catalogTab';
   const adminTabs = ['membersTab', 'reportsTab'];
   if (!isAdmin && adminTabs.includes(savedTab)) {
@@ -118,7 +128,7 @@ function switchTab(tabId) {
   });
 }
 
-// ================= العرض وتحديث الجداول =================
+// ================= الدالة المركزية لتحديث كل شاشات وجداول الموقع =================
 function renderAll() {
   updateOverdueStatuses();
   renderKPIs();
@@ -130,6 +140,7 @@ function renderAll() {
   populateSelects();
 }
 
+// فحص كل الاستعارات غير المرجعة وتحويلها إلى Overdue وحساب الغرامة تلقائياً
 function updateOverdueStatuses() {
   db.loans.forEach(loan => {
     if (!loan.returnDate) {
@@ -145,6 +156,7 @@ function updateOverdueStatuses() {
   });
 }
 
+// تحديث أرقام كروت الإحصائيات الـ 4 الموجودة داخل تبويب Reports & Overdue
 function renderKPIs() {
   const totalCopies = db.books.reduce((sum, b) => sum + b.totalCopies, 0);
   const availableCopies = db.books.reduce((sum, b) => sum + b.availableCopies, 0);
@@ -157,6 +169,7 @@ function renderKPIs() {
   document.getElementById('kpiOverdueBooks').textContent = overdueBooks;
 }
 
+// ================= تبويب Book Catalog: رسم الجدول + البحث + الباركود + التعديل/الحذف =================
 function renderCatalog(query = '') {
   const tbody = document.getElementById('catalogTableBody');
   const q = query.trim().toLowerCase();
@@ -167,6 +180,7 @@ function renderCatalog(query = '') {
     b.category.toLowerCase().includes(q)
   );
 
+  // إظهار رسالة Empty State إذا لم توجد كتب مطابقة للبحث
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No matching books found.</td></tr>`;
     return;
@@ -177,10 +191,14 @@ function renderCatalog(query = '') {
     const statusBadge = book.availableCopies > 0
       ? '<span class="badge badge-success">Available</span>'
       : '<span class="badge badge-danger">Out of Stock</span>';
-    const actionBtns = isAdmin
-      ? `<button class="btn btn-warning btn-sm" onclick="startEditBook('${book.id}')">Edit</button>
-         <button class="btn btn-danger btn-sm" onclick="deleteBook('${book.id}')">Delete</button>`
-      : '-';
+
+    let actionBtns = '-';
+    if (isAdmin) {
+      actionBtns = `<button class="btn btn-warning btn-sm" onclick="startEditBook('${book.id}')">Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="deleteBook('${book.id}')">Delete</button>`;
+    } else if (book.availableCopies > 0) {
+      actionBtns = `<button class="btn btn-primary btn-sm" onclick="requestBorrow('${book.id}')">Request Borrow</button>`;
+    }
 
     return `
       <tr>
@@ -189,6 +207,7 @@ function renderCatalog(query = '') {
         <td>${book.author}</td>
         <td>${book.isbn}</td>
         <td>
+          <!-- عند الضغط على الباركود المصغر تفتح نافذة المعاينة والطباعة -->
           <div class="barcode-thumb" title="Click to enlarge & print" onclick="openBarcodeModal('${book.id}')">
             <svg id="barcode-${book.id}"></svg>
           </div>
@@ -201,7 +220,7 @@ function renderCatalog(query = '') {
     `;
   }).join('');
 
-  // Render inline barcodes with JsBarcode
+  // توليد الباركود المصغّر داخل كل صف باستخدام مكتبة JsBarcode
   if (typeof JsBarcode === 'function') {
     filtered.forEach(book => {
       const codeVal = cleanBarcodeValue(book.isbn, book.id);
@@ -225,6 +244,7 @@ function renderCatalog(query = '') {
   }
 }
 
+// فتح النافذة المنبثقة (Modal) لعرض باركود الكتاب بحجم كبير مع النص للطباعة
 function openBarcodeModal(bookId) {
   const book = db.books.find(b => b.id === bookId);
   if (!book) return;
@@ -252,6 +272,7 @@ function closeBarcodeModal() {
   document.getElementById('barcodeModal').classList.add('hidden');
 }
 
+// تعبئة فورم إضافة الكتاب ببيانات كتاب حالي للدخول في وضع التعديل (Edit)
 function startEditBook(bookId) {
   const book = db.books.find(b => b.id === bookId);
   if (!book) return;
@@ -266,6 +287,7 @@ function startEditBook(bookId) {
   document.getElementById('bookTitle').focus();
 }
 
+// تفريغ الفورم والعودة من وضع التعديل إلى وضع إضافة كتاب جديد
 function resetBookForm() {
   document.getElementById('addBookForm').reset();
   document.getElementById('editBookId').value = '';
@@ -273,6 +295,7 @@ function resetBookForm() {
   document.getElementById('cancelEditBtn').classList.add('hidden');
 }
 
+// حذف كتاب مع منع الحذف لو عليه استعارة نشطة وطلب تأكيد المستخدم (confirm)
 function deleteBook(bookId) {
   if (currentUser.role !== 'Librarian') return showToast('Unauthorized action', 'error');
   const hasActiveLoan = db.loans.some(l => l.bookId === bookId && !l.returnDate);
@@ -287,6 +310,40 @@ function deleteBook(bookId) {
   showToast('Book deleted successfully.');
 }
 
+// إرسال طلب استعارة من العضو لكتاب متاح ليظهر في لوحة المدير
+function requestBorrow(bookId) {
+  if (!currentUser || currentUser.role !== 'Member') return;
+  const book = db.books.find(b => b.id === bookId);
+  if (!book || book.availableCopies < 1) {
+    return showToast('This book is out of stock. Use Reservations tab to join the queue.', 'error');
+  }
+
+  // مطابقة اسم المستخدم مع العضو المسجل (أو استخدام GUEST)
+  const match = db.members.find(m => m.name.toLowerCase() === currentUser.username.toLowerCase());
+  const memberId = match ? match.id : 'GUEST';
+
+  // منع تكرار الطلب لنفس الكتاب
+  const duplicate = db.reservations.some(
+    r => r.memberId === memberId && r.bookId === bookId && r.status === 'Borrow Request'
+  );
+  if (duplicate) {
+    return showToast('You already sent a borrow request for this book.', 'error');
+  }
+
+  db.reservations.push({
+    id: `RES-${101 + db.reservations.length}`,
+    memberId,
+    bookId,
+    date: getTodayStr(),
+    status: 'Borrow Request'
+  });
+
+  saveDB();
+  renderAll();
+  showToast('Borrow request sent! The Librarian will review and issue your loan.');
+}
+
+// ================= تبويب Members: رسم جدول الأعضاء وتغيير الحالة =================
 function renderMembers() {
   const tbody = document.getElementById('membersTableBody');
   if (db.members.length === 0) {
@@ -314,6 +371,7 @@ function renderMembers() {
   }).join('');
 }
 
+// التبديل بين Active و Suspended للعضو
 function toggleMemberStatus(memberId) {
   const member = db.members.find(m => m.id === memberId);
   if (!member) return;
@@ -323,6 +381,7 @@ function toggleMemberStatus(memberId) {
   showToast(`Member status updated to ${member.status}.`);
 }
 
+// ================= تبويب Borrowing & Returns: الاستعارات والإرجاع وقواعد الـ SRS =================
 function renderLoans() {
   const tbody = document.getElementById('loansTableBody');
   const isAdmin = currentUser && currentUser.role === 'Librarian';
@@ -358,6 +417,7 @@ function renderLoans() {
   }).join('');
 }
 
+// المنطق المركزي لإصدار استعارة (يُستخدم في فورم الاستعارة وتحويل الحجز إلى استعارة)
 function issueLoanLogic(memberId, bookId, days = 14) {
   const member = db.members.find(m => m.id === memberId);
   const book = db.books.find(b => b.id === bookId);
@@ -398,10 +458,11 @@ function issueLoanLogic(memberId, bookId, days = 14) {
     status: 'Active'
   });
 
-  book.availableCopies -= 1;
+  book.availableCopies -= 1; // خصم نسخة من المتاح
   return true;
 }
 
+// إرجاع الكتاب + حساب الغرامة + إشعار FIFO لأول حجز منتظر على نفس الكتاب
 function returnLoan(loanId) {
   const loan = db.loans.find(l => l.id === loanId);
   if (!loan || loan.returnDate) return;
@@ -417,6 +478,7 @@ function returnLoan(loanId) {
     book.availableCopies += 1;
   }
 
+  // تطبيق قاعدة FIFO: أول عضو في طابور الحجز يتغير طلبه إلى Ready for Pickup
   const nextRes = db.reservations.find(r => r.bookId === loan.bookId && r.status === 'Pending');
   if (nextRes) {
     nextRes.status = 'Ready for Pickup';
@@ -428,6 +490,7 @@ function returnLoan(loanId) {
   showToast(`Book returned. Fine: ${loan.fine} EGP.`);
 }
 
+// ================= تبويب Reservations: عرض الحجوزات والموافقة والتحويل لاستعارة =================
 function renderReservations() {
   const tbody = document.getElementById('reservationsTableBody');
   if (db.reservations.length === 0) {
@@ -442,10 +505,10 @@ function renderReservations() {
     const book = db.books.find(b => b.id === r.bookId);
     let badgeClass = 'badge-warning';
     if (r.status === 'Approved') badgeClass = 'badge-success';
-    if (r.status === 'Fulfilled') badgeClass = 'badge-info';
-    if (r.status === 'Ready for Pickup') badgeClass = 'badge-info';
+    if (r.status === 'Fulfilled' || r.status === 'Ready for Pickup' || r.status === 'Borrow Request') badgeClass = 'badge-info';
     if (r.status === 'Cancelled' || r.status === 'Rejected') badgeClass = 'badge-danger';
 
+    // الأزرار المتاحة حسب حالة الحجز ودور المستخدم
     let actions = '-';
     if (r.status === 'Pending' || r.status === 'Ready for Pickup') {
       const approveBtn = isAdmin
@@ -453,6 +516,11 @@ function renderReservations() {
         : '';
       const cancelBtn = `<button class="btn btn-danger btn-sm" onclick="cancelReservation('${r.id}')">Cancel</button>`;
       actions = approveBtn + cancelBtn;
+    } else if (r.status === 'Borrow Request') {
+      actions = isAdmin
+        ? `<button class="btn btn-primary btn-sm" onclick="convertReservationToLoan('${r.id}')">Issue Loan</button>
+           <button class="btn btn-danger btn-sm" onclick="cancelReservation('${r.id}')">Cancel</button>`
+        : `<button class="btn btn-danger btn-sm" onclick="cancelReservation('${r.id}')">Cancel</button>`;
     } else if (r.status === 'Approved' && isAdmin) {
       actions = `<button class="btn btn-primary btn-sm" onclick="convertReservationToLoan('${r.id}')">Issue Loan</button>`;
     }
@@ -480,6 +548,7 @@ function approveReservation(resId) {
   showToast(`Reservation ${res.id} approved.`);
 }
 
+// تحويل الحجز المعتمد إلى استعارة نشطة وتغيير حالة الحجز إلى Fulfilled
 function convertReservationToLoan(resId) {
   if (currentUser.role !== 'Librarian') return;
   const res = db.reservations.find(r => r.id === resId);
@@ -503,6 +572,7 @@ function cancelReservation(resId) {
   showToast('Reservation cancelled.');
 }
 
+// ================= تبويب Reports & Overdue: عرض جدول التأخير والغرامات =================
 function renderReports() {
   const tbody = document.getElementById('reportsTableBody');
   if (db.loans.length === 0) {
@@ -529,6 +599,7 @@ function renderReports() {
   }).join('');
 }
 
+// ================= ملء القوائم المنسدلة (Selects) في تبويبي الاستعارة والحجز =================
 function populateSelects() {
   const memberOptions = db.members.map(m => `<option value="${m.id}">${m.id} - ${m.name} (${m.status})</option>`).join('');
   const bookOptions = db.books.map(b => `<option value="${b.id}">${b.title} (Avail: ${b.availableCopies})</option>`).join('');
@@ -540,6 +611,7 @@ function populateSelects() {
   const reserveMemberSelect = document.getElementById('reserveMemberSelect');
   reserveMemberSelect.innerHTML = memberOptions;
 
+  // لو المستخدم الحالي Member: اقفل قائمة الأعضاء في فورم الحجز على اسمه فقط
   if (currentUser && currentUser.role === 'Member') {
     const match = db.members.find(m => m.name.toLowerCase() === currentUser.username.toLowerCase());
     if (match) {
@@ -553,16 +625,18 @@ function populateSelects() {
   }
 }
 
-// ================= ربط الأحداث (Event Listeners) =================
+// ================= ربط أحداث الواجهة (Event Listeners) =================
 document.getElementById('darkModeBtn').addEventListener('click', toggleTheme);
 document.getElementById('loginDarkToggle').addEventListener('click', toggleTheme);
 document.getElementById('cancelEditBtn').addEventListener('click', resetBookForm);
 document.getElementById('closeModalBtn').addEventListener('click', closeBarcodeModal);
 document.getElementById('printBarcodeBtn').addEventListener('click', () => window.print());
+// إغلاق نافذة الباركود عند الضغط خارج الصندوق الأبيض
 document.getElementById('barcodeModal').addEventListener('click', e => {
   if (e.target.id === 'barcodeModal') closeBarcodeModal();
 });
 
+// حدث تسجيل الدخول
 document.getElementById('loginForm').addEventListener('submit', e => {
   e.preventDefault();
   const username = document.getElementById('username').value.trim();
@@ -577,6 +651,7 @@ document.getElementById('loginForm').addEventListener('submit', e => {
   showToast(`Welcome, ${username}!`);
 });
 
+// حدث تسجيل الخروج (مسح الجلسة والتبويب المحفوظ والرجوع لشاشة الدخول)
 document.getElementById('logoutBtn').addEventListener('click', () => {
   currentUser = null;
   saveSession(null);
@@ -586,6 +661,7 @@ document.getElementById('logoutBtn').addEventListener('click', () => {
   showToast('Logged out successfully.');
 });
 
+// حدث إعادة ضبط البيانات إلى الوضع الافتراضي
 document.getElementById('resetDataBtn').addEventListener('click', () => {
   if (!confirm('Reset all library data to default demo records?')) return;
   db = structuredClone(defaultData);
@@ -594,15 +670,17 @@ document.getElementById('resetDataBtn').addEventListener('click', () => {
   showToast('Demo data has been reset.');
 });
 
+// ربط أزرار التبويبات للتنقل بين أقسام الموقع
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
+// البحث الفوري داخل جدول الكتب أثناء الكتابة
 document.getElementById('searchBookInput').addEventListener('input', e => {
   renderCatalog(e.target.value);
 });
 
-// ================= جلب بيانات الكتاب تلقائياً من Open Library API =================
+// ================= جلب بيانات الكتاب تلقائياً من Open Library API (زرار Fetch by ISBN في Book Catalog) =================
 document.getElementById('fetchIsbnBtn').addEventListener('click', async () => {
   const isbnInput = document.getElementById('bookIsbn');
   const rawIsbn = isbnInput.value.trim().replace(/[^0-9Xx]/g, '');
@@ -653,6 +731,7 @@ document.getElementById('fetchIsbnBtn').addEventListener('click', async () => {
   }
 });
 
+// حدث حفظ كتاب جديد أو تحديث كتاب موجود (مع منع تكرار الـ ISBN والتحقق من النسخ المستعارة)
 document.getElementById('addBookForm').addEventListener('submit', e => {
   e.preventDefault();
   const editId = document.getElementById('editBookId').value;
@@ -664,6 +743,7 @@ document.getElementById('addBookForm').addEventListener('submit', e => {
 
   if (totalCopies < 1) return showToast('Copies must be at least 1.', 'error');
 
+  // منع تكرار الـ ISBN مع السماح بحفظ نفس الـ ISBN للكتاب الجاري تعديله
   const duplicateIsbn = db.books.some(b => b.isbn.toLowerCase() === isbn.toLowerCase() && b.id !== editId);
   if (duplicateIsbn) {
     return showToast('Blocked: A book with this ISBN already exists.', 'error');
@@ -700,6 +780,7 @@ document.getElementById('addBookForm').addEventListener('submit', e => {
   renderAll();
 });
 
+// حدث تسجيل عضو جديد (تبويب Members)
 document.getElementById('addMemberForm').addEventListener('submit', e => {
   e.preventDefault();
   const name = document.getElementById('memberName').value.trim();
@@ -715,6 +796,7 @@ document.getElementById('addMemberForm').addEventListener('submit', e => {
   showToast(`Registered ${newMember.id}.`);
 });
 
+// حدث إصدار استعارة جديدة (تبويب Borrowing & Returns)
 document.getElementById('issueLoanForm').addEventListener('submit', e => {
   e.preventDefault();
   const memberId = document.getElementById('loanMemberSelect').value;
@@ -728,10 +810,17 @@ document.getElementById('issueLoanForm').addEventListener('submit', e => {
   }
 });
 
+// حدث إرسال طلب حجز جديد مع منع حجز الكتب المتاحة ومنع التكرار المعلّق
 document.getElementById('reserveBookForm').addEventListener('submit', e => {
   e.preventDefault();
   const memberId = document.getElementById('reserveMemberSelect').value;
   const bookId = document.getElementById('reserveBookSelect').value;
+
+  // منع الحجز لو الكتاب متاح للاستعارة المباشرة (FR-5.1 / BR-4)
+  const book = db.books.find(b => b.id === bookId);
+  if (book && book.availableCopies > 0) {
+    return showToast('Blocked: This book is available to borrow directly. Reservations are only for out-of-stock books.', 'error');
+  }
 
   const duplicate = db.reservations.some(r => r.memberId === memberId && r.bookId === bookId && r.status === 'Pending');
   if (duplicate) {
@@ -750,6 +839,7 @@ document.getElementById('reserveBookForm').addEventListener('submit', e => {
   showToast('Reservation submitted! Waiting for Librarian approval.');
 });
 
+// حدث تصدير تقرير الاستعارات والغرامات كملف CSV (زرار Export CSV Report في تبويب التقارير)
 document.getElementById('exportCsvBtn').addEventListener('click', () => {
   const headers = ['Loan ID,Member ID,Book ID,Issue Date,Due Date,Return Date,Fine (EGP),Status'];
   const rows = db.loans.map(l =>
@@ -766,9 +856,11 @@ document.getElementById('exportCsvBtn').addEventListener('click', () => {
   showToast('CSV Report exported.');
 });
 
-// ================= التشغيل التلقائي عند تحميل الصفحة =================
+// ================= التشغيل التلقائي عند تحميل أو Refresh الصفحة =================
 (function init() {
+  // استعادة الوضع الليلي أو الفاتح المحفوظ
   applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+  // لو المستخدم مسجّل دخول سابقاً يدخله مباشرة على آخر تبويب بدون طلب Login تاني
   if (currentUser) {
     document.getElementById('loginScreen').classList.add('hidden');
     document.getElementById('appScreen').classList.remove('hidden');
