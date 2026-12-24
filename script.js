@@ -6,6 +6,11 @@ const TAB_KEY = 'lms_active_tab_v3';     // مفتاح حفظ آخر تبويب 
 const MAX_LOANS = 3;                     // الحد الأقصى للاستعارات النشطة للعضو الواحد
 const FINE_PER_DAY = 5;                  // قيمة الغرامة اليومية (5 جنيه / يوم تأخير)
 
+// ================= بيانات الدخول الثابتة (Admin و Members) =================
+const ADMIN_USERNAME = 'ahmed';
+const ADMIN_PASSWORD = '202420261ss';
+const MEMBER_PASSWORD = '12345678';
+
 // البيانات الافتراضية التي يبدأ بها النظام لأول مرة أو عند الضغط على Reset Data
 const defaultData = {
   books: [
@@ -636,14 +641,32 @@ document.getElementById('barcodeModal').addEventListener('click', e => {
   if (e.target.id === 'barcodeModal') closeBarcodeModal();
 });
 
-// حدث تسجيل الدخول
+// حدث تسجيل الدخول مع التحقق من اسم المستخدم وكلمة المرور حسب الدور
 document.getElementById('loginForm').addEventListener('submit', e => {
   e.preventDefault();
   const username = document.getElementById('username').value.trim();
+  const password = document.getElementById('password').value;
   const role = document.getElementById('roleSelect').value;
-  if (!username) return;
+
+  if (!username || !password) return;
+
+  // التحقق من بيانات مدير المكتبة (Librarian)
+  if (role === 'Librarian') {
+    if (username.toLowerCase() !== ADMIN_USERNAME || password !== ADMIN_PASSWORD) {
+      return showToast('Invalid Admin username or password!', 'error');
+    }
+  }
+
+  // التحقق من كلمة المرور الموحدة لجميع الأعضاء (Member)
+  if (role === 'Member') {
+    if (password !== MEMBER_PASSWORD) {
+      return showToast('Invalid Member password!', 'error');
+    }
+  }
+
   currentUser = { username, role };
   saveSession(currentUser);
+  document.getElementById('loginForm').reset();
   document.getElementById('loginScreen').classList.add('hidden');
   document.getElementById('appScreen').classList.remove('hidden');
   applyRoleUI();
@@ -656,6 +679,7 @@ document.getElementById('logoutBtn').addEventListener('click', () => {
   currentUser = null;
   saveSession(null);
   localStorage.removeItem(TAB_KEY);
+  document.getElementById('loginForm').reset();
   document.getElementById('appScreen').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');
   showToast('Logged out successfully.');
