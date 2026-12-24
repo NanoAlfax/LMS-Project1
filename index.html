@@ -1,25 +1,37 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <!-- إعدادات الترميز (يدعم العربي والإنجليزي) وتجاوب الشاشة مع الموبايل -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- عنوان التبويب في المتصفح -->
   <title>Library Management System (LMS)</title>
+  <!-- ربط ملف التنسيقات (الألوان، الوضع الليلي، تخطيط الجداول) -->
   <link rel="stylesheet" href="style.css">
+  <!-- استدعاء مكتبة JsBarcode لتوليد باركود CODE128 للكتب تلقائياً -->
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
 
+  <!-- ================= شاشة تسجيل الدخول (أول شاشة تظهر عند فتح الموقع) ================= -->
   <div id="loginScreen" class="login-container">
     <div class="login-card">
       <h1>LMS Portal</h1>
       <p>Library Management System</p>
+
+      <!-- فورم الدخول: يأخذ اسم المستخدم وكلمة المرور والدور (Librarian أو Member) -->
       <form id="loginForm">
         <div class="form-group">
           <label for="username">Username</label>
           <input type="text" id="username" required placeholder="Enter your username">
         </div>
         <div class="form-group">
+          <label for="password">Password</label>
+          <input type="password" id="password" required placeholder="Enter your password">
+        </div>
+        <div class="form-group">
           <label for="roleSelect">Select Role</label>
+          <!-- تحديد الصلاحيات (RBAC) بناءً على اختيار المستخدم هنا -->
           <select id="roleSelect">
             <option value="Librarian">Librarian</option>
             <option value="Member">Library Member</option>
@@ -27,48 +39,68 @@
         </div>
         <button type="submit" class="btn btn-primary full-width">Login</button>
       </form>
+
+      <!-- زرار تبديل الوضع الليلي في شاشة الدخول -->
       <button id="loginDarkToggle" class="btn btn-outline full-width" style="margin-top: 0.75rem;">Dark Mode</button>
     </div>
   </div>
 
+  <!-- ================= شاشة التطبيق الرئيسية (تظهر بعد تسجيل الدخول فقط) ================= -->
   <div id="appScreen" class="hidden">
+
+    <!-- الشريط العلوي (Navbar) الثابت أعلى كل التبويبات -->
     <header class="navbar">
       <div class="brand">LMS - Library Management</div>
       <div class="user-info">
+        <!-- زرار الوضع الليلي داخل التطبيق -->
         <button id="darkModeBtn" class="btn btn-outline btn-sm">Dark Mode</button>
+        <!-- شارة تعرض اسم المستخدم ودوره الحالي أعلى اليمين -->
         <span id="currentUserBadge" class="badge badge-info"></span>
+        <!-- زرار إعادة ضبط البيانات الافتراضية (يظهر لمدير المكتبة فقط) -->
         <button id="resetDataBtn" class="btn btn-warning btn-sm admin-only">Reset Data</button>
+        <!-- زرار تسجيل الخروج وحذف الجلسة -->
         <button id="logoutBtn" class="btn btn-danger btn-sm">Logout</button>
       </div>
     </header>
 
+    <!-- شريط التبويبات (أسفل الشريط العلوي مباشرة للتنقل بين أقسام النظام) -->
     <nav class="tabs">
       <button class="tab-btn active" data-tab="catalogTab">Book Catalog</button>
       <button class="tab-btn" data-tab="borrowingTab">Borrowing & Returns</button>
       <button class="tab-btn" data-tab="reservationsTab">Reservations</button>
+      <!-- تبويبات تظهر لمدير المكتبة (Librarian) فقط -->
       <button class="tab-btn admin-only" data-tab="membersTab">Members</button>
       <button class="tab-btn admin-only" data-tab="reportsTab">Reports & Overdue</button>
     </nav>
 
+    <!-- الحاوية الرئيسية التي تعرض التبويب النشط حالياً -->
     <main class="container">
+
+      <!-- ================= التبويب 1: كتالوج الكتب (Book Catalog) ================= -->
       <section id="catalogTab" class="tab-content active">
+        <!-- رأس القسم: العنوان + مربع البحث الفوري -->
         <div class="section-header">
           <h2>Book Catalog</h2>
           <input type="text" id="searchBookInput" placeholder="Search by Title, Author, ISBN, or Category...">
         </div>
 
+        <!-- فورم إضافة / تعديل كتاب (يظهر لمدير المكتبة فقط أعلى جدول الكتب) -->
         <form id="addBookForm" class="card form-inline admin-only">
+          <!-- حقل مخفي يُحفظ فيه ID الكتاب عند الضغط على Edit لتعديل كتاب موجود -->
           <input type="hidden" id="editBookId">
           <input type="text" id="bookIsbn" placeholder="ISBN (Unique)" required>
+          <!-- زرار الاتصال بـ Open Library API لجلب بيانات الكتاب من الـ ISBN -->
           <button type="button" id="fetchIsbnBtn" class="btn btn-success">Fetch by ISBN</button>
           <input type="text" id="bookTitle" placeholder="Title" required>
           <input type="text" id="bookAuthor" placeholder="Author" required>
           <input type="text" id="bookCategory" placeholder="Category" required>
           <input type="number" id="bookCopies" placeholder="Total Copies" min="1" required>
           <button type="submit" id="saveBookBtn" class="btn btn-primary">Add Book</button>
+          <!-- زرار إلغاء التعديل (يظهر فقط أثناء وضع Edit) -->
           <button type="button" id="cancelEditBtn" class="btn btn-outline hidden">Cancel</button>
         </form>
 
+        <!-- جدول عرض الكتب والباركود وحالة التوفر -->
         <div class="table-wrapper">
           <table>
             <thead>
@@ -84,20 +116,25 @@
                 <th>Actions</th>
               </tr>
             </thead>
+            <!-- يتم ملء صفوف الكتب هنا ديناميكياً بواسطة دالة renderCatalog() -->
             <tbody id="catalogTableBody"></tbody>
           </table>
         </div>
       </section>
 
+      <!-- ================= التبويب 2: الاستعارة والإرجاع (Borrowing & Returns) ================= -->
       <section id="borrowingTab" class="tab-content">
         <h2>Borrowing & Returns</h2>
+        <!-- فورم إصدار استعارة جديدة (مدير المكتبة فقط) -->
         <form id="issueLoanForm" class="card form-inline admin-only">
           <select id="loanMemberSelect" required></select>
           <select id="loanBookSelect" required></select>
+          <!-- مدة الاستعارة الافتراضية 14 يوم -->
           <input type="number" id="loanDaysInput" value="14" min="1" title="Loan Duration (Days)" required>
           <button type="submit" class="btn btn-primary">Issue Loan</button>
         </form>
 
+        <!-- جدول عرض كل الاستعارات النشطة والمرجعة والمتأخرة -->
         <div class="table-wrapper">
           <table>
             <thead>
@@ -110,22 +147,27 @@
                 <th>Return Date</th>
                 <th>Fine (EGP)</th>
                 <th>Status</th>
+                <!-- عمود زر الإرجاع (Return) يظهر لمدير المكتبة فقط -->
                 <th class="admin-only">Action</th>
               </tr>
             </thead>
+            <!-- يتم ملء صفوف الاستعارات هنا بواسطة renderLoans() -->
             <tbody id="loansTableBody"></tbody>
           </table>
         </div>
       </section>
 
+      <!-- ================= التبويب 3: الحجوزات (Reservations) ================= -->
       <section id="reservationsTab" class="tab-content">
         <h2>Book Reservations</h2>
+        <!-- فورم حجز كتاب (متاح للعضو ومدير المكتبة؛ يُقفل اختيار العضو تلقائياً عند دخول Member) -->
         <form id="reserveBookForm" class="card form-inline">
           <select id="reserveMemberSelect" required></select>
           <select id="reserveBookSelect" required></select>
           <button type="submit" class="btn btn-primary">Place Reservation</button>
         </form>
 
+        <!-- جدول عرض الحجوزات وحالاتها (Pending / Approved / Ready for Pickup / Fulfilled / Cancelled) -->
         <div class="table-wrapper">
           <table>
             <thead>
@@ -138,19 +180,23 @@
                 <th>Action</th>
               </tr>
             </thead>
+            <!-- يتم ملء صفوف الحجوزات هنا بواسطة renderReservations() -->
             <tbody id="reservationsTableBody"></tbody>
           </table>
         </div>
       </section>
 
+      <!-- ================= التبويب 4: إدارة الأعضاء (Members - مدير المكتبة فقط) ================= -->
       <section id="membersTab" class="tab-content admin-only">
         <h2>Member Management</h2>
+        <!-- فورم تسجيل عضو جديد في المكتبة -->
         <form id="addMemberForm" class="card form-inline">
           <input type="text" id="memberName" placeholder="Full Name" required>
           <input type="email" id="memberEmail" placeholder="Email Address" required>
           <button type="submit" class="btn btn-primary">Register Member</button>
         </form>
 
+        <!-- جدول الأعضاء مع عدد استعاراتهم الحالية وحالتهم (Active / Suspended) -->
         <div class="table-wrapper">
           <table>
             <thead>
@@ -163,17 +209,21 @@
                 <th>Action</th>
               </tr>
             </thead>
+            <!-- يتم ملء صفوف الأعضاء هنا بواسطة renderMembers() -->
             <tbody id="membersTableBody"></tbody>
           </table>
         </div>
       </section>
 
+      <!-- ================= التبويب 5: التقارير والمتأخرات (Reports & Overdue - مدير المكتبة فقط) ================= -->
       <section id="reportsTab" class="tab-content admin-only">
         <div class="section-header">
           <h2>Overdue Tracking & Reports</h2>
+          <!-- زرار تصدير جدول الاستعارات والغرامات كملف Excel/CSV -->
           <button id="exportCsvBtn" class="btn btn-success">Export CSV Report</button>
         </div>
 
+        <!-- شبكة كروت الإحصائيات (KPIs) — موجودة حصرياً داخل تبويب التقارير لمدير المكتبة -->
         <section class="kpi-grid">
           <div class="kpi-card">
             <h3>Total Copies</h3>
@@ -193,6 +243,7 @@
           </div>
         </section>
 
+        <!-- جدول تفصيل التأخير والغرامات (5 جنيه عن كل يوم تأخير) -->
         <div class="table-wrapper">
           <table>
             <thead>
@@ -206,6 +257,7 @@
                 <th>Status</th>
               </tr>
             </thead>
+            <!-- يتم ملء بيانات التقرير هنا بواسطة renderReports() -->
             <tbody id="reportsTableBody"></tbody>
           </table>
         </div>
@@ -213,11 +265,12 @@
     </main>
   </div>
 
-  <!-- Barcode Preview Modal -->
+  <!-- ================= النافذة المنبثقة لمعاينة وطباعة الباركود (تظهر عند الضغط على باركود أي كتاب) ================= -->
   <div id="barcodeModal" class="modal hidden">
     <div class="modal-content">
       <h3 id="modalBookTitle">Book Barcode</h3>
       <p id="modalBookIsbn" style="color: var(--muted); margin: 0.25rem 0 1rem;"></p>
+      <!-- صندوق أبيض للباركود المكبر لسهولة المسح بالـ Scanner -->
       <div class="barcode-box">
         <svg id="modalBarcodeSvg"></svg>
       </div>
@@ -228,7 +281,10 @@
     </div>
   </div>
 
+  <!-- حاوية الإشعارات العائمة (Toasts) تظهر أسفل يمين الشاشة -->
   <div id="toastContainer" class="toast-container"></div>
+
+  <!-- ربط ملف الجافاسكريبت الرئيسي المسؤول عن منطق النظام -->
   <script src="script.js"></script>
 </body>
 </html>
